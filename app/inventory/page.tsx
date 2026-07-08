@@ -24,6 +24,10 @@ import { STORE_CATEGORIES } from "@/lib/treemap"
 import {
   loadPersistedGiftCards,
   upsertPersistedGiftCard,
+  loadPersistedTransactions,
+  appendPersistedTransaction,
+  loadPersistedBalances,
+  upsertPersistedBalance,
   type PersistedGiftCard,
 } from "@/lib/inventory-persistence"
 import { GiftCardDialog } from "@/components/gift-card-dialog"
@@ -126,15 +130,33 @@ export default function InventoryPage() {
   const totalRemaining = statsCards.reduce((s, c) => s + c.remainingBalance, 0)
   const totalInitial = statsCards.reduce((s, c) => s + c.initialBalance, 0)
 
-  React.useEffect(() => {
-    const persisted = loadPersistedGiftCards() as GiftCard[]
-    if (persisted.length === 0) return
+   React.useEffect(() => {
+    const persistedCards = loadPersistedGiftCards() as GiftCard[]
+    const persistedTxns = loadPersistedTransactions() as Transaction[]
+    const persistedBalances = loadPersistedBalances()
 
     setData(prev => {
+      // Merge persisted cards (added via the form) that aren't in the base data.
       const prevKeys = new Set(prev.cards.map(c => `${c.store.toLowerCase()}::${c.last4}`))
-      const uniquePersisted = persisted.filter(c => !prevKeys.has(`${c.store.toLowerCase()}::${c.last4}`))
-      if (uniquePersisted.length === 0) return prev
-      return { ...prev, cards: [...uniquePersisted, ...prev.cards] }
+      const uniquePersisted = persistedCards.filter(c => !prevKeys.has(`${c.store.toLowerCase()}::${c.last4}`))
+      let cards = uniquePersisted.length > 0 ? [...uniquePersisted, ...prev.cards] : prev.cards
+
+      // Apply saved balance overrides on top of the base data.
+      if (persistedBalances.length > 0) {
+        const byId = new Map(persistedBalances.map(b => [b.cardId, b]))
+        cards = cards.map(c => {
+          const o = byId.get(c.id)
+          return o ? { ...c, remainingBalance: o.remainingBalance, status: o.status } : c
+        })
+      }
+
+      // Merge persisted transactions that aren't already in the base data.
+      const prevTxnIds = new Set(prev.transactions.map(t => t.id))
+      const newTxns = persistedTxns.filter(t => !prevTxnIds.has(t.id))
+      const transactions = newTxns.length > 0 ? [...prev.transactions, ...newTxns] : prev.transactions
+
+      if (cards === prev.cards && transactions === prev.transactions) return prev
+      return { cards, transactions }
     })
   }, [])
 
@@ -180,43 +202,55 @@ export default function InventoryPage() {
     setAddSuccess("Gift card added successfully.")
   }
 
-  // Record a spend on the currently-open card. Validation happens in the dialog.
+ // Record a spend on the currently-open card. Validation happens in the dialog.
+  // Persists the transaction and updated balance so they survive a refresh.
   function recordSpend(amount: number, volunteer: string, notes: string) {
     if (selectedId == null) return
-    setData(d => {
-      const card = d.cards.find(c => c.id === selectedId)
-      if (!card) return d
-      const newBal = card.remainingBalance - amount
-      return {
-        cards: d.cards.map(c => c.id === selectedId
-          ? { ...c, remainingBalance: newBal, status: newBal === 0 ? "Used" : c.status }
-          : c),
-        transactions: [...d.transactions, {
-          id: d.transactions.length + 1, cardId: selectedId, date: new Date().toISOString(),
-          type: "spend", amount, volunteer, recipient: null, notes,
-        }],
-      }
-    })
+    const card = data.cards.find(c => c.id === selectedId)
+    if (!card) return
+
+    const newBal = card.remainingBalance - amount
+    const newStatus = newBal === 0 ? "Used" : card.status
+    const txn: Transaction = {
+      id: Date.now(), cardId: selectedId, date: new Date().toISOString(),
+      type: "spend", amount, volunteer, recipient: null, notes,
+    }
+
+    setData(d => ({
+      cards: d.cards.map(c => c.id === selectedId
+        ? { ...c, remainingBalance: newBal, status: newStatus }
+        : c),
+      transactions: [...d.transactions, txn],
+    }))
+
+    appendPersistedTransaction(txn)
+    upsertPersistedBalance({ cardId: selectedId, remainingBalance: newBal, status: newStatus })
     toast.success(`Recorded a $${amount.toFixed(2)} spend.`)
   }
 
   // Record a donation-out on the currently-open card.
+  // Persists the transaction and updated balance so they survive a refresh.
   function recordDonation(amount: number, volunteer: string, recipient: string, notes: string) {
     if (selectedId == null) return
-    setData(d => {
-      const card = d.cards.find(c => c.id === selectedId)
-      if (!card) return d
-      const newBal = card.remainingBalance - amount
-      return {
-        cards: d.cards.map(c => c.id === selectedId
-          ? { ...c, remainingBalance: newBal, status: newBal === 0 ? "Donated" : c.status }
-          : c),
-        transactions: [...d.transactions, {
-          id: d.transactions.length + 1, cardId: selectedId, date: new Date().toISOString(),
-          type: "donation", amount, volunteer, recipient, notes,
-        }],
-      }
-    })
+    const card = data.cards.find(c => c.id === selectedId)
+    if (!card) return
+
+    const newBal = card.remainingBalance - amount
+    const newStatus = newBal === 0 ? "Donated" : card.status
+    const txn: Transaction = {
+      id: Date.now(), cardId: selectedId, date: new Date().toISOString(),
+      type: "donation", amount, volunteer, recipient, notes,
+    }
+
+    setData(d => ({
+      cards: d.cards.map(c => c.id === selectedId
+        ? { ...c, remainingBalance: newBal, status: newStatus }
+        : c),
+      transactions: [...d.transactions, txn],
+    }))
+
+    appendPersistedTransaction(txn)
+    upsertPersistedBalance({ cardId: selectedId, remainingBalance: newBal, status: newStatus })
     toast.success(`Recorded a $${amount.toFixed(2)} donation to ${recipient}.`)
   }
 
