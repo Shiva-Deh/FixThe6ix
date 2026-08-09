@@ -23,6 +23,7 @@ import {
   Settings05Icon,
   HelpCircleIcon,
   File01Icon,
+  UserMultipleIcon,
 } from "@hugeicons/core-free-icons"
 
 const data = {
@@ -46,6 +47,11 @@ const data = {
       title: "Donations Given",
       url: "/donations",
       icon: <HugeiconsIcon icon={GiveBloodIcon} strokeWidth={2} />,
+    },
+    {
+      title: "User Management",
+      url: "/users",
+      icon: <HugeiconsIcon icon={UserMultipleIcon} strokeWidth={2} />,
     },
   ],
   navSecondary: [
